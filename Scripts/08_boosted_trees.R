@@ -1,11 +1,12 @@
 # 08_boosted_trees.R
-# Boosted trees (XGBoost): recipe, model, tuning by 3-fold cross-validation,
-# final fit and validation scores. Needs xgboost, and 04_split.R's train_set
-# and valid_set. Takes about [TBD] minutes.
+# Boosted trees (XGBoost): recipe, model, tuning on the validation set, final
+# fit and test-set scores. Needs xgboost, and 04_split.R's train_set,
+# valid_set and test_set. On 2 processor cores, tuning took about [TBD]
+# minutes and the final fit about [TBD] minutes.
 
 library(tidymodels)
 
-if (!exists("valid_set")) source("04_split.R")
+if (!exists("test_set")) source("04_split.R")
 
 # ---- Recipe ----
 
@@ -32,42 +33,46 @@ boost_workflow <- workflow() |>
   add_recipe(boost_recipe) |>
   add_model(boost_spec)
 
+boost_workflow
+
 # ---- Tuning ----
 
-# 3-fold CV inside train_set (559,968 rows). valid_set stays out of it.
-set.seed(3220)
-boost_folds <- vfold_cv(train_set, v = 3, strata = fraud)
+# Each combination is fit on train_set ([TBD] rows) and scored on valid_set
+# ([TBD] rows); test_set is kept out of tuning. make_splits() and
+# manual_rset() put that pair in the form tune_grid() expects.
+valid_rset <- manual_rset(list(make_splits(train_set, assessment = valid_set)),
+                          ids = "validation")
 
 # For each depth and rate, tune_grid() fits only the 1,000-tree model and
-# scores 250 and 500 trees from its first trees: 4 fits per fold, not 12.
+# scores 250 and 500 trees from its first trees: 4 fits, not 12.
 boost_grid <- expand_grid(trees = c(250, 500, 1000),
                           tree_depth = c(3, 6),
                           learn_rate = c(0.05, 0.1))
 
 tune_time <- system.time(
-  boost_tuned <- tune_grid(boost_workflow, resamples = boost_folds,
+  boost_tuned <- tune_grid(boost_workflow, resamples = valid_rset,
                            grid = boost_grid, metrics = metric_set(roc_auc))
 )[["elapsed"]]
 
 show_best(boost_tuned, metric = "roc_auc", n = 12)
-# Best: [TBD]
+# Best: [TBD after rerun]
 
 # ---- Final fit ----
 
-# The chosen settings are refit on all 559,968 training rows at the true
-# 1.67% fraud rate, so the predicted probabilities need no correction.
+# The chosen settings are refit on training and validation rows together
+# ([TBD] rows) at the true 1.67% fraud rate, so the predicted probabilities
+# need no correction.
 boost_final <- finalize_workflow(boost_workflow,
                                  select_best(boost_tuned, metric = "roc_auc"))
 
-set.seed(3220)
 fit_time <- system.time(
-  boost_fit <- fit(boost_final, data = train_set)
+  boost_fit <- fit(boost_final, data = bind_rows(train_set, valid_set))
 )[["elapsed"]]
 
-# ---- Validation scores ----
+# ---- Test-set scores ----
 
-boost_scores <- bind_cols(select(valid_set, fraud),
-                          predict(boost_fit, valid_set, type = "prob"))
+boost_scores <- bind_cols(select(test_set, fraud),
+                          predict(boost_fit, test_set, type = "prob"))
 
 # Share of fraud caught when the cutoff flags a set share of legitimate rows.
 fraud_caught_at <- function(scores, truth, false_alarm_rate) {
@@ -90,7 +95,7 @@ boost_results <- data.frame(
 )
 
 boost_results
-# [TBD]
+# [TBD after rerun]
 
 # ---- Predictor importance ----
 
@@ -99,4 +104,4 @@ xgboost::xgb.importance(model = extract_fit_engine(boost_fit)) |>
   as.data.frame() |>
   select(Feature, Gain) |>
   head(10)
-# Top: [TBD]
+# Top: [TBD after rerun]
